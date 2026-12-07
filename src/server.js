@@ -7,9 +7,11 @@ import { createSqliteRepository } from './repositories/sqlite.js';
 const config = loadConfig();
 const db = openDatabase(config.dbPath);
 const repo = createSqliteRepository(db);
+
 const { server, services } = createApp({
   repo,
   authTokenSecret: config.authTokenSecret,
+  ticketTokenSecret: config.ticketTokenSecret,
   authTokenTtlSeconds: config.authTokenTtlSeconds,
   bookingHoldMs: config.bookingHoldMs,
   waitlistOfferMs: config.waitlistOfferMs,
