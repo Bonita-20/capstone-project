@@ -1,8 +1,15 @@
+import { clearSession, getCurrentUser } from './session.js';
+
+/**
+ * Safely builds DOM nodes. Always uses textContent for strings; never uses innerHTML.
+ */
 export function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
+
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (value === undefined || value === null || value === false) continue;
+
       if (key === 'className') {
         node.className = value;
       } else if (key === 'text') {
@@ -16,6 +23,7 @@ export function el(tag, props = {}, children = []) {
       }
     }
   }
+
   const list = Array.isArray(children) ? children : [children];
   for (const child of list) {
     if (child === undefined || child === null || child === false) continue;
@@ -25,6 +33,7 @@ export function el(tag, props = {}, children = []) {
       node.appendChild(child);
     }
   }
+
   return node;
 }
 
@@ -34,15 +43,20 @@ export function clear(node) {
   }
 }
 
+/**
+ * Single formatter for prices stored in whole cents (kobo).
+ * Example: 250000 -> ₦2,500; 250050 -> ₦2,500.50; 0 -> Free
+ */
 export function formatPrice(cents) {
   if (cents === null || cents === undefined) return 'N/A';
   if (cents === 0) return '₦0';
   const whole = Math.floor(cents / 100);
   const remainder = Math.abs(cents % 100);
   const formattedWhole = whole.toLocaleString('en-US');
-  return remainder === 0
-    ? `₦${formattedWhole}`
-    : `₦${formattedWhole}.${String(remainder).padStart(2, '0')}`;
+  if (remainder === 0) {
+    return `₦${formattedWhole}`;
+  }
+  return `₦${formattedWhole}.${String(remainder).padStart(2, '0')}`;
 }
 
 export function formatDate(iso) {
@@ -79,8 +93,14 @@ export function renderAlert(container, message, variant = 'error') {
 export function statusBadge(status) {
   const map = {
     paid: ['Paid', 'badge-success'],
+    checked_in: ['Checked In', 'badge-success'],
     pending: ['Pending Payment', 'badge-warning'],
+    offered: ['Offer Active', 'badge-warning'],
+    waiting: ['Waiting', 'badge-neutral'],
     cancelled: ['Cancelled', 'badge-danger'],
+    refunded: ['Refunded', 'badge-neutral'],
+    expired: ['Expired', 'badge-danger'],
+    accepted: ['Accepted', 'badge-success'],
   };
   const [label, cls] = map[status] ?? [status, 'badge-neutral'];
   return el('span', { className: `badge ${cls}` }, label);
@@ -88,12 +108,62 @@ export function statusBadge(status) {
 
 export function renderNav(container, activePath) {
   clear(container);
+  const user = getCurrentUser();
+
+  const links = [];
+
+  if (user?.role === 'staff') {
+    links.push({ href: '/checkin.html', label: 'Door Check-in' });
+  } else {
+    links.push({ href: '/index.html', label: 'Events' });
+    if (!user || user.role === 'attendee') {
+      links.push({ href: '/tickets.html', label: 'My Tickets' });
+    }
+    if (user?.role === 'organizer') {
+      links.push({ href: '/organizer.html', label: 'Organizer' });
+    }
+  }
+
+  const navLinks = el(
+    'nav',
+    { className: 'nav-links', 'aria-label': 'Main navigation' },
+    links.map((item) =>
+      el(
+        'a',
+        {
+          href: item.href,
+          className: activePath === item.href ? 'active' : '',
+        },
+        item.label,
+      ),
+    ),
+  );
+
+  const authBlock = user
+    ? el('div', { className: 'nav-user' }, [
+        el('span', {}, `${user.email} (${user.role})`),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn-secondary btn-sm',
+            onClick: () => {
+              clearSession();
+              window.location.href = '/login.html';
+            },
+          },
+          'Log out',
+        ),
+      ])
+    : el('div', { className: 'nav-user' }, [
+        el('a', { href: '/login.html', className: 'btn btn-sm' }, 'Log in / Sign up'),
+      ]);
+
   container.appendChild(
     el('div', { className: 'nav-inner' }, [
       el('a', { href: '/index.html', className: 'brand' }, 'TixBox'),
-      el('nav', { className: 'nav-links', 'aria-label': 'Main navigation' }, [
-        el('a', { href: '/index.html', className: activePath === '/index.html' ? 'active' : '' }, 'Events'),
-      ]),
+      navLinks,
+      authBlock,
     ]),
   );
 }

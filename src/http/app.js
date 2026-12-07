@@ -6,8 +6,10 @@ import { DomainError, statusForErrorCode } from '../domain/errors.js';
 import { systemClock } from '../lib/clock.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { createMemoryRepository } from '../repositories/memory.js';
+import { registerAuthRoutes } from '../routes/auth.js';
 import { registerBookingRoutes } from '../routes/bookings.js';
 import { registerEventRoutes } from '../routes/events.js';
+import { createAuthService } from '../services/authService.js';
 import { createBookingService } from '../services/bookingService.js';
 import { createEventService } from '../services/eventService.js';
 import { createRouter } from './router.js';
@@ -120,11 +122,19 @@ async function serveStatic(res, pathname, publicDir) {
 
 export function createApp({
   repo = createMemoryRepository(),
+  authTokenSecret = 'build7-test-secret',
+  authTokenTtlSeconds = 86400,
   clock = systemClock,
   paymentGateway = createMockPaymentGateway(),
   bookingHoldMs = 15 * 60 * 1000,
   publicDir = DEFAULT_PUBLIC_DIR,
 } = {}) {
+  const authService = createAuthService({
+    repo,
+    tokenSecret: authTokenSecret,
+    tokenTtlSeconds: authTokenTtlSeconds,
+    clock,
+  });
   const eventService = createEventService({ repo, clock });
   const bookingService = createBookingService({
     repo,
@@ -132,6 +142,7 @@ export function createApp({
     clock,
     bookingHoldMs,
   });
+  const authGuardOptions = { tokenSecret: authTokenSecret, clock };
 
   const router = createRouter();
 
@@ -144,8 +155,9 @@ export function createApp({
     ctx.sendJson(200, { received: body });
   });
 
-  registerEventRoutes(router, { eventService });
-  registerBookingRoutes(router, { bookingService });
+  registerAuthRoutes(router, { authService, authGuardOptions });
+  registerEventRoutes(router, { eventService, authGuardOptions });
+  registerBookingRoutes(router, { bookingService, authGuardOptions });
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -211,5 +223,5 @@ export function createApp({
     }
   });
 
-  return { server, services: { eventService, bookingService }, paymentGateway };
+  return { server, services: { authService, eventService, bookingService }, paymentGateway };
 }
