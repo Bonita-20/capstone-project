@@ -17,3 +17,11 @@ Following the course capstone rules, this log records at least one entry for eve
 - **What we asked:** Add hand-written stable `mergeSort` (without `Array.prototype.sort`), `publishEvent`/`unpublishEvent`, pure `eventSearch.js` (`filterEvents`, `sortEvents`, `searchEvents`), and `node:test` acceptance tests for S02–S06.
 - **What came back:** Stable merge sort, pure filter/sort helpers, and unit tests.
 - **What was wrong and what we changed:** JavaScript's built-in `new Date('2026-02-30')` silently rolls over to `2026-03-02` instead of failing validation, and a date-only `to` string (`2026-12-05`) defaults to midnight `00:00:00Z`, which would wrongly exclude an event at 5 PM that day. We added `src/domain/dates.js` (`parseStrictDateMs`) to reject rolled-over calendar dates with `VALIDATION` and expand date-only `to` values to `23:59:59.999Z`.
+
+---
+
+## Build 3 — Architecture, state machine, server skeleton
+
+- **What we asked:** Create `docs/architecture.md` with three Mermaid diagrams, `bookingStateMachine.js`, `router.js`, `app.js` on `node:http` with `/health`, uniform JSON errors, and safe static file serving from `public/`.
+- **What came back:** Full architecture diagrams, 5-state booking machine, tiny router, HTTP app, and tests covering all 25 `(from, to)` state transitions and path traversal blocking.
+- **What was wrong and what we changed:** A naive sequential route list could match `/api/events/:id` before static subpaths like `/api/events/mine` if registered in the wrong order. We updated `src/http/router.js` so exact static routes always take precedence over parameterized `:param` routes regardless of registration order.

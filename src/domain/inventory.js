@@ -1,3 +1,4 @@
+import { BOOKING_STATES, assertTransition } from './bookingStateMachine.js';
 import { normalizeIsoDate } from './dates.js';
 import { DomainError } from './errors.js';
 import { newId, newReference } from './ids.js';
@@ -179,7 +180,7 @@ export function bookTickets(store, { tierId, attendeeName, userId = null, quanti
     quantity,
     unitPriceCents: tier.priceCents,
     totalCents: tier.priceCents * quantity,
-    status: 'pending',
+    status: BOOKING_STATES.PENDING,
     createdAt: new Date().toISOString(),
   };
 
@@ -204,12 +205,11 @@ export function cancelBooking(store, reference) {
   if (!booking) {
     throw new DomainError('NOT_FOUND', `Booking "${key}" not found`);
   }
-  if (booking.status === 'cancelled') {
-    throw new DomainError('INVALID_TRANSITION', `Booking "${key}" is already cancelled`);
-  }
+
+  assertTransition(booking.status, BOOKING_STATES.CANCELLED);
 
   const tier = store.tiers.get(booking.tierId);
-  booking.status = 'cancelled';
+  booking.status = BOOKING_STATES.CANCELLED;
   booking.cancelledAt = new Date().toISOString();
   tier.sold -= booking.quantity;
 
