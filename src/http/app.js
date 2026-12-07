@@ -3,6 +3,13 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DomainError, statusForErrorCode } from '../domain/errors.js';
+import { systemClock } from '../lib/clock.js';
+import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
+import { createMemoryRepository } from '../repositories/memory.js';
+import { registerBookingRoutes } from '../routes/bookings.js';
+import { registerEventRoutes } from '../routes/events.js';
+import { createBookingService } from '../services/bookingService.js';
+import { createEventService } from '../services/eventService.js';
 import { createRouter } from './router.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +25,7 @@ const MIME_TYPES = Object.freeze({
   '.png': 'image/png',
 });
 
-export function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -27,7 +34,7 @@ export function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
-export function readJsonBody(req, { allowEmpty = false } = {}) {
+function readJsonBody(req, { allowEmpty = false } = {}) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let totalBytes = 0;
@@ -111,7 +118,21 @@ async function serveStatic(res, pathname, publicDir) {
   }
 }
 
-export function createApp({ publicDir = DEFAULT_PUBLIC_DIR } = {}) {
+export function createApp({
+  repo = createMemoryRepository(),
+  clock = systemClock,
+  paymentGateway = createMockPaymentGateway(),
+  bookingHoldMs = 15 * 60 * 1000,
+  publicDir = DEFAULT_PUBLIC_DIR,
+} = {}) {
+  const eventService = createEventService({ repo, clock });
+  const bookingService = createBookingService({
+    repo,
+    paymentGateway,
+    clock,
+    bookingHoldMs,
+  });
+
   const router = createRouter();
 
   router.get('/health', async (ctx) => {
@@ -122,6 +143,9 @@ export function createApp({ publicDir = DEFAULT_PUBLIC_DIR } = {}) {
     const body = await ctx.readJson();
     ctx.sendJson(200, { received: body });
   });
+
+  registerEventRoutes(router, { eventService });
+  registerBookingRoutes(router, { bookingService });
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -187,5 +211,5 @@ export function createApp({ publicDir = DEFAULT_PUBLIC_DIR } = {}) {
     }
   });
 
-  return { server, router };
+  return { server, services: { eventService, bookingService }, paymentGateway };
 }
