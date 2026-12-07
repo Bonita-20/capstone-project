@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Door Check-in — TixBox</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header" id="site-nav"></header>
+    <main class="container">
+      <h1>Staff Door Check-in</h1>
+      <p class="subtitle">Scan or paste a ticket QR code to verify and admit attendees.</p>
+
+      <div id="status-area"></div>
+
+      <section id="checkin-workspace" class="card stack hidden">
+        <form id="checkin-form" class="stack">
+          <div class="field">
+            <label for="checkin-event">Assigned event at this door</label>
+            <select id="checkin-event" name="eventId">
+              <option value="">Loading assigned events...</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="checkin-token">Ticket QR code payload</label>
+            <textarea
+              id="checkin-token"
+              name="token"
+              rows="3"
+              required
+              placeholder="Paste the scanned ticket code here..."
+            ></textarea>
+          </div>
+          <div class="row-gap">
+            <button type="submit" id="checkin-submit">Verify &amp; Check in</button>
+            <button type="button" id="camera-scan-btn" class="btn-secondary hidden">
+              Scan with camera
+            </button>
+          </div>
+        </form>
+
+        <div id="camera-area" class="hidden"></div>
+        <div id="checkin-result" aria-live="assertive"></div>
+      </section>
+    </main>
+    <script type="module" src="/js/pages/checkin.js"></script>
+  </body>
+</html>

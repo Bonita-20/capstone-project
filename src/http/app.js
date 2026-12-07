@@ -5,29 +5,36 @@ import { fileURLToPath } from 'node:url';
 import { DomainError, statusForErrorCode } from '../domain/errors.js';
 import { systemClock } from '../lib/clock.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
-import { createMemoryRepository } from '../repositories/memory.js';
+import { createRateLimiter } from '../lib/rateLimit.js';
 import { registerAuthRoutes } from '../routes/auth.js';
 import { registerBookingRoutes } from '../routes/bookings.js';
+import { registerCheckinRoutes } from '../routes/checkin.js';
 import { registerEventRoutes } from '../routes/events.js';
 import { registerWaitlistRoutes } from '../routes/waitlist.js';
 import { createAuthService } from '../services/authService.js';
 import { createBookingService } from '../services/bookingService.js';
+import { createCheckinService } from '../services/checkinService.js';
 import { createEventService } from '../services/eventService.js';
 import { createSeatService } from '../services/seatService.js';
 import { createWaitlistService } from '../services/waitlistService.js';
 import { createRouter } from './router.js';
+import { applySecurityHeaders } from './securityHeaders.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, '..', '..', 'public');
-const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
 });
 
 function sendJson(res, statusCode, payload) {
@@ -100,6 +107,7 @@ async function serveStatic(res, pathname, publicDir) {
   const rootDir = path.resolve(publicDir);
   const fullPath = path.resolve(rootDir, relativePath);
 
+  // Prevent directory traversal outside public/
   if (fullPath !== rootDir && !fullPath.startsWith(rootDir + path.sep)) {
     sendJson(res, 403, { error: { code: 'FORBIDDEN', message: 'Access denied' } });
     return;
@@ -113,8 +121,9 @@ async function serveStatic(res, pathname, publicDir) {
     }
     const content = await readFile(fullPath);
     const ext = path.extname(fullPath).toLowerCase();
+    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
     res.writeHead(200, {
-      'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+      'Content-Type': contentType,
       'Content-Length': content.length,
     });
     res.end(content);
@@ -124,31 +133,57 @@ async function serveStatic(res, pathname, publicDir) {
 }
 
 export function createApp({
-  repo = createMemoryRepository(),
-  authTokenSecret = 'build8-test-secret',
-  authTokenTtlSeconds = 86400,
+  repo,
+  authTokenSecret,
+  ticketTokenSecret,
   clock = systemClock,
   paymentGateway = createMockPaymentGateway(),
   bookingHoldMs = 15 * 60 * 1000,
   waitlistOfferMs = 10 * 60 * 1000,
+  authTokenTtlSeconds = 86400,
   publicDir = DEFAULT_PUBLIC_DIR,
-} = {}) {
+  loginRateLimit = { windowMs: 60_000, maxRequests: 100 },
+  checkinRateLimit = { windowMs: 60_000, maxRequests: 120 },
+}) {
   const authService = createAuthService({
     repo,
     tokenSecret: authTokenSecret,
     tokenTtlSeconds: authTokenTtlSeconds,
     clock,
   });
+
   const eventService = createEventService({ repo, clock });
-  const seatService = createSeatService({ repo, clock, waitlistOfferMs });
-  const waitlistService = createWaitlistService({ repo, seatService, clock, bookingHoldMs });
-  const bookingService = createBookingService({
+
+  const seatService = createSeatService({
     repo,
-    paymentGateway,
+    clock,
+    waitlistOfferMs,
+  });
+
+  const waitlistService = createWaitlistService({
+    repo,
     seatService,
     clock,
     bookingHoldMs,
   });
+
+  const bookingService = createBookingService({
+    repo,
+    paymentGateway,
+    seatService,
+    ticketTokenSecret,
+    clock,
+    bookingHoldMs,
+  });
+
+  const checkinService = createCheckinService({
+    repo,
+    ticketTokenSecret,
+    clock,
+  });
+
+  const loginRateLimiter = createRateLimiter({ ...loginRateLimit, clock });
+  const checkinRateLimiter = createRateLimiter({ ...checkinRateLimit, clock });
   const authGuardOptions = { tokenSecret: authTokenSecret, clock };
 
   const router = createRouter();
@@ -157,17 +192,15 @@ export function createApp({
     ctx.sendJson(200, { status: 'ok' });
   });
 
-  router.post('/api/echo', async (ctx) => {
-    const body = await ctx.readJson();
-    ctx.sendJson(200, { received: body });
-  });
-
-  registerAuthRoutes(router, { authService, authGuardOptions });
+  registerAuthRoutes(router, { authService, authGuardOptions, loginRateLimiter });
   registerEventRoutes(router, { eventService, authGuardOptions });
   registerBookingRoutes(router, { bookingService, authGuardOptions });
   registerWaitlistRoutes(router, { waitlistService, authGuardOptions });
+  registerCheckinRoutes(router, { checkinService, authGuardOptions, checkinRateLimiter });
 
   const server = http.createServer(async (req, res) => {
+    applySecurityHeaders(res);
+
     try {
       const host = req.headers.host || 'localhost';
       const url = new URL(req.url || '/', `http://${host}`);
@@ -176,11 +209,13 @@ export function createApp({
 
       const matched = router.match(method, pathname);
       if (matched) {
+        const clientIp = req.socket?.remoteAddress || 'unknown';
         await matched.handler({
           req,
           res,
           url,
           params: matched.params,
+          clientIp,
           readJson: (opts) => readJsonBody(req, opts),
           sendJson: (statusCode, payload) => sendJson(res, statusCode, payload),
         });
@@ -214,7 +249,11 @@ export function createApp({
         return;
       }
       if (err instanceof DomainError) {
-        sendJson(res, statusForErrorCode(err.code), {
+        const status = statusForErrorCode(err.code);
+        if (err.code === 'RATE_LIMITED' && err.details?.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(err.details.retryAfterSeconds));
+        }
+        sendJson(res, status, {
           error: {
             code: err.code,
             message: err.message,
@@ -222,6 +261,8 @@ export function createApp({
         });
         return;
       }
+
+      // Never expose stack traces or internal errors to clients
       sendJson(res, 500, {
         error: {
           code: 'INTERNAL_ERROR',
@@ -233,7 +274,14 @@ export function createApp({
 
   return {
     server,
-    services: { authService, eventService, seatService, waitlistService, bookingService },
+    services: {
+      authService,
+      eventService,
+      seatService,
+      waitlistService,
+      bookingService,
+      checkinService,
+    },
     paymentGateway,
   };
 }
