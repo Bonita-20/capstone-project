@@ -25,3 +25,11 @@ Following the course capstone rules, this log records at least one entry for eve
 - **What we asked:** Create `docs/architecture.md` with three Mermaid diagrams, `bookingStateMachine.js`, `router.js`, `app.js` on `node:http` with `/health`, uniform JSON errors, and safe static file serving from `public/`.
 - **What came back:** Full architecture diagrams, 5-state booking machine, tiny router, HTTP app, and tests covering all 25 `(from, to)` state transitions and path traversal blocking.
 - **What was wrong and what we changed:** A naive sequential route list could match `/api/events/:id` before static subpaths like `/api/events/mine` if registered in the wrong order. We updated `src/http/router.js` so exact static routes always take precedence over parameterized `:param` routes regardless of registration order.
+
+---
+
+## Build 4 — Working REST API (in memory)
+
+- **What we asked:** Add `repositories/memory.js`, `eventService.js`, `bookingService.js`, `mockPaymentGateway.js`, REST routes, `docs/api-examples.md`, and live HTTP API tests.
+- **What came back:** Layered REST API with injected repositories, mock payment declines leaving bookings pending, and API tests.
+- **What was wrong and what we changed:** Nothing broke in the core flow, but we double-checked payment ordering to ensure `assertTransition(booking.status, 'paid')` runs *before* `paymentGateway.charge()` so paying an already-paid booking is rejected without charging the mock card a second time.

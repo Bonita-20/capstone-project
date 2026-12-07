@@ -1,8 +1,10 @@
 import { loadConfig } from './config.js';
 import { createApp } from './http/app.js';
+import { createMemoryRepository } from './repositories/memory.js';
 
 const config = loadConfig();
-const { server } = createApp();
+const repo = createMemoryRepository();
+const { server } = createApp({ repo });
 
 server.listen(config.port, () => {
   const address = server.address();
