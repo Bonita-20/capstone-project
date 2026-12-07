@@ -1,3 +1,4 @@
+import { normalizeIsoDate } from './dates.js';
 import { DomainError } from './errors.js';
 import { newId, newReference } from './ids.js';
 import { Queue } from './waitlistQueue.js';
@@ -23,10 +24,7 @@ export function createEvent(store, { title, city, venue, startsAt, organizerId =
   const cleanTitle = requireNonEmptyString(title, 'title');
   const cleanCity = requireNonEmptyString(city, 'city');
   const cleanVenue = requireNonEmptyString(venue, 'venue');
-  const parsedDate = new Date(startsAt);
-  if (typeof startsAt !== 'string' || Number.isNaN(parsedDate.getTime())) {
-    throw new DomainError('VALIDATION', 'startsAt must be a valid ISO date string');
-  }
+  const cleanStartsAt = normalizeIsoDate(startsAt, 'startsAt');
 
   const event = {
     id: newId(),
@@ -34,7 +32,7 @@ export function createEvent(store, { title, city, venue, startsAt, organizerId =
     title: cleanTitle,
     city: cleanCity,
     venue: cleanVenue,
-    startsAt: parsedDate.toISOString(),
+    startsAt: cleanStartsAt,
     published: false,
     tierIds: [],
     createdAt: new Date().toISOString(),
@@ -56,6 +54,13 @@ export function addTier(store, eventId, { name, priceCents, capacity }) {
   }
   if (!Number.isInteger(capacity) || capacity < 1) {
     throw new DomainError('VALIDATION', 'capacity must be a whole integer of at least 1');
+  }
+
+  for (const existingTierId of event.tierIds) {
+    const existing = store.tiers.get(existingTierId);
+    if (existing && existing.name.toLowerCase() === cleanName.toLowerCase()) {
+      throw new DomainError('VALIDATION', `Tier "${cleanName}" already exists for this event`);
+    }
   }
 
   const tier = {
@@ -84,6 +89,56 @@ export function publishEvent(store, eventId) {
   }
   event.published = true;
   return { ...event, tierIds: [...event.tierIds] };
+}
+
+export function unpublishEvent(store, eventId) {
+  const event = store.events.get(eventId);
+  if (!event) {
+    throw new DomainError('NOT_FOUND', `Event "${eventId}" not found`);
+  }
+  event.published = false;
+  return { ...event, tierIds: [...event.tierIds] };
+}
+
+export function summarizeEvent(event, tiers) {
+  let minPriceCents = null;
+  let totalCapacity = 0;
+  let totalSold = 0;
+
+  for (const tier of tiers) {
+    if (minPriceCents === null || tier.priceCents < minPriceCents) {
+      minPriceCents = tier.priceCents;
+    }
+    totalCapacity += tier.capacity;
+    totalSold += tier.sold;
+  }
+
+  return {
+    id: event.id,
+    organizerId: event.organizerId ?? null,
+    title: event.title,
+    city: event.city,
+    venue: event.venue,
+    startsAt: event.startsAt,
+    published: Boolean(event.published),
+    minPriceCents,
+    totalCapacity,
+    totalSold,
+    seatsLeft: totalCapacity - totalSold,
+    tierCount: tiers.length,
+  };
+}
+
+export function listEventSummaries(store, { publishedOnly = true } = {}) {
+  const summaries = [];
+  for (const event of store.events.values()) {
+    if (publishedOnly && !event.published) {
+      continue;
+    }
+    const tiers = event.tierIds.map((id) => store.tiers.get(id)).filter(Boolean);
+    summaries.push(summarizeEvent(event, tiers));
+  }
+  return summaries;
 }
 
 export function bookTickets(store, { tierId, attendeeName, userId = null, quantity }) {
@@ -150,7 +205,7 @@ export function cancelBooking(store, reference) {
     throw new DomainError('NOT_FOUND', `Booking "${key}" not found`);
   }
   if (booking.status === 'cancelled') {
-    throw new DomainError('INVALID_STATE', `Booking "${key}" is already cancelled`);
+    throw new DomainError('INVALID_TRANSITION', `Booking "${key}" is already cancelled`);
   }
 
   const tier = store.tiers.get(booking.tierId);
