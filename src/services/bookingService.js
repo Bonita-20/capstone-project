@@ -1,11 +1,13 @@
 import { BOOKING_STATES, assertTransition } from '../domain/bookingStateMachine.js';
 import { DomainError } from '../domain/errors.js';
 import { newId, newReference } from '../domain/ids.js';
+import { calculateRefund } from '../domain/refundPolicy.js';
 import { systemClock } from '../lib/clock.js';
 
 export function createBookingService({
   repo,
   paymentGateway,
+  seatService,
   clock = systemClock,
   bookingHoldMs = 15 * 60 * 1000,
 }) {
@@ -44,12 +46,10 @@ export function createBookingService({
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
         throw new DomainError('VALIDATION', 'quantity must be a whole integer between 1 and 10');
       }
-
       const tier = await repo.findTierById(tierId);
       if (!tier) {
         throw new DomainError('NOT_FOUND', `Ticket tier "${tierId}" not found`);
       }
-
       const event = await repo.findEventById(tier.eventId);
       if (!event || !event.published) {
         throw new DomainError('INVALID_STATE', 'Cannot book tickets for an unpublished event');
@@ -93,6 +93,25 @@ export function createBookingService({
 
     async payBooking({ reference, userId, cardToken = 'tok_visa_ok', shouldDecline = false }) {
       const booking = await requireOwnedBooking(reference, userId);
+      const nowIso = clock.now().toISOString();
+
+      if (booking.status === BOOKING_STATES.PENDING && booking.expiresAt <= nowIso) {
+        const { changed } = await repo.transitionBookingCancelledOrRefundedAtomic({
+          reference: booking.reference,
+          expectedStatus: BOOKING_STATES.PENDING,
+          newStatus: BOOKING_STATES.CANCELLED,
+          timestamp: nowIso,
+          refundCents: 0,
+        });
+        if (changed) {
+          await seatService.releaseAndOfferSeats({
+            tierId: booking.tierId,
+            quantity: booking.quantity,
+          });
+        }
+        throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
+      }
+
       assertTransition(booking.status, BOOKING_STATES.PAID);
 
       const charge = await paymentGateway.charge({
@@ -102,7 +121,6 @@ export function createBookingService({
         shouldDecline,
       });
 
-      const nowIso = clock.now().toISOString();
       const { changed, booking: updated } = await repo.markBookingPaidAtomic({
         reference: booking.reference,
         paidAt: nowIso,
@@ -110,33 +128,111 @@ export function createBookingService({
       });
 
       if (!changed) {
+        await paymentGateway.refund({
+          paymentId: charge.paymentId,
+          amountCents: booking.totalCents,
+          bookingReference: booking.reference,
+        });
         throw new DomainError('INVALID_TRANSITION', `Booking "${booking.reference}" is no longer pending`);
       }
 
       return enrichBooking(updated);
     },
 
+    async previewRefund({ reference, userId }) {
+      const booking = await requireOwnedBooking(reference, userId);
+      if (booking.status === BOOKING_STATES.PENDING) {
+        return { status: booking.status, totalCents: booking.totalCents, refundCents: 0, percent: 0 };
+      }
+      if (booking.status === BOOKING_STATES.PAID) {
+        const event = await repo.findEventById(booking.eventId);
+        const { refundCents, percent } = calculateRefund({
+          amountCents: booking.totalCents,
+          startsAt: event.startsAt,
+          now: clock.now(),
+        });
+        return { status: booking.status, totalCents: booking.totalCents, refundCents, percent };
+      }
+      throw new DomainError('INVALID_TRANSITION', `Booking with status "${booking.status}" cannot be cancelled`);
+    },
+
     async cancelBooking({ reference, userId }) {
       const booking = await requireOwnedBooking(reference, userId);
-      if (booking.status !== BOOKING_STATES.PENDING) {
-        throw new DomainError('INVALID_TRANSITION', 'Only unpaid pending bookings can be cancelled in Build 4');
-      }
-      assertTransition(booking.status, BOOKING_STATES.CANCELLED);
-
       const nowIso = clock.now().toISOString();
-      const { changed, booking: updated } = await repo.transitionBookingCancelledOrRefundedAtomic({
-        reference: booking.reference,
-        expectedStatus: BOOKING_STATES.PENDING,
-        newStatus: BOOKING_STATES.CANCELLED,
-        timestamp: nowIso,
-        refundCents: 0,
-      });
-      if (!changed) {
-        throw new DomainError('INVALID_TRANSITION', 'Booking could not be cancelled');
+
+      if (booking.status === BOOKING_STATES.PENDING) {
+        assertTransition(booking.status, BOOKING_STATES.CANCELLED);
+        const { changed, booking: updated } = await repo.transitionBookingCancelledOrRefundedAtomic({
+          reference: booking.reference,
+          expectedStatus: BOOKING_STATES.PENDING,
+          newStatus: BOOKING_STATES.CANCELLED,
+          timestamp: nowIso,
+          refundCents: 0,
+        });
+        if (!changed) throw new DomainError('INVALID_TRANSITION', 'Booking could not be cancelled');
+        await seatService.releaseAndOfferSeats({ tierId: booking.tierId, quantity: booking.quantity });
+        return { booking: await enrichBooking(updated), refundCents: 0 };
       }
 
-      await repo.releaseTierSeats(booking.tierId, booking.quantity);
-      return { booking: await enrichBooking(updated), refundCents: 0 };
+      if (booking.status === BOOKING_STATES.PAID) {
+        const event = await repo.findEventById(booking.eventId);
+        const { refundCents } = calculateRefund({
+          amountCents: booking.totalCents,
+          startsAt: event.startsAt,
+          now: clock.now(),
+        });
+        const nextStatus = refundCents > 0 ? BOOKING_STATES.REFUNDED : BOOKING_STATES.CANCELLED;
+        assertTransition(booking.status, nextStatus);
+
+        const { changed, booking: updated } = await repo.transitionBookingCancelledOrRefundedAtomic({
+          reference: booking.reference,
+          expectedStatus: BOOKING_STATES.PAID,
+          newStatus: nextStatus,
+          timestamp: nowIso,
+          refundCents,
+        });
+        if (!changed) throw new DomainError('INVALID_TRANSITION', 'Booking was already cancelled');
+
+        if (refundCents > 0) {
+          await paymentGateway.refund({
+            paymentId: booking.paymentId,
+            amountCents: refundCents,
+            bookingReference: booking.reference,
+          });
+        }
+        await seatService.releaseAndOfferSeats({ tierId: booking.tierId, quantity: booking.quantity });
+        return { booking: await enrichBooking(updated), refundCents };
+      }
+
+      assertTransition(booking.status, BOOKING_STATES.CANCELLED);
+      throw new DomainError('INVALID_TRANSITION', 'Booking cannot be cancelled');
+    },
+
+    async expirePendingBookings() {
+      const nowIso = clock.now().toISOString();
+      const expired = await repo.findExpiredPendingBookings(nowIso);
+      let expiredCount = 0;
+      const createdOffers = [];
+
+      for (const booking of expired) {
+        const { changed } = await repo.transitionBookingCancelledOrRefundedAtomic({
+          reference: booking.reference,
+          expectedStatus: BOOKING_STATES.PENDING,
+          newStatus: BOOKING_STATES.CANCELLED,
+          timestamp: nowIso,
+          refundCents: 0,
+        });
+        if (changed) {
+          expiredCount += 1;
+          const result = await seatService.releaseAndOfferSeats({
+            tierId: booking.tierId,
+            quantity: booking.quantity,
+          });
+          createdOffers.push(...result.offeredEntries);
+        }
+      }
+
+      return { expiredCount, createdOffers };
     },
   };
 }
