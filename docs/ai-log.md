@@ -59,3 +59,11 @@ Following the course capstone rules, this log records at least one entry for eve
 - **What was wrong and what we changed:**
   1. `build-7.md` S13 required `FORBIDDEN` when attendee B accesses attendee A's booking; we enforced `FORBIDDEN` for cross-user access and `NOT_FOUND` for missing references.
   2. Added `GET /api/events/:id/bookings` and organizer edit/bookings/staff panels on `organizer.html`, and restricted booking routes to `attendee` so staff accounts cannot perform non-check-in actions.
+
+---
+
+## Build 8 — Refunds, waitlist, expiry, real test suite
+
+- **What we asked:** Add injectable `clock.js`, pure `refundPolicy.js`, atomic compare-and-set cancel/refund, `seatService.js`, `waitlistService.js`, `jobs/maintenance.js`, UI refund preview and waitlist offer countdowns, and boundary tests.
+- **What came back:** Full refund policy, waitlist offers, hold expiry, maintenance job, and boundary tests.
+- **What was wrong and what we changed:** Decrementing `ticket_tiers.sold` before offering freed seats to the waitlist would create a race window where a public buyer could snatch a waitlisted seat. We designed `seatService.releaseAndOfferSeats` so freed seats remain counted in `sold` while held by an active waitlist offer, only decrementing `sold` for leftover unoffered seats.

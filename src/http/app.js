@@ -9,9 +9,12 @@ import { createMemoryRepository } from '../repositories/memory.js';
 import { registerAuthRoutes } from '../routes/auth.js';
 import { registerBookingRoutes } from '../routes/bookings.js';
 import { registerEventRoutes } from '../routes/events.js';
+import { registerWaitlistRoutes } from '../routes/waitlist.js';
 import { createAuthService } from '../services/authService.js';
 import { createBookingService } from '../services/bookingService.js';
 import { createEventService } from '../services/eventService.js';
+import { createSeatService } from '../services/seatService.js';
+import { createWaitlistService } from '../services/waitlistService.js';
 import { createRouter } from './router.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -122,11 +125,12 @@ async function serveStatic(res, pathname, publicDir) {
 
 export function createApp({
   repo = createMemoryRepository(),
-  authTokenSecret = 'build7-test-secret',
+  authTokenSecret = 'build8-test-secret',
   authTokenTtlSeconds = 86400,
   clock = systemClock,
   paymentGateway = createMockPaymentGateway(),
   bookingHoldMs = 15 * 60 * 1000,
+  waitlistOfferMs = 10 * 60 * 1000,
   publicDir = DEFAULT_PUBLIC_DIR,
 } = {}) {
   const authService = createAuthService({
@@ -136,9 +140,12 @@ export function createApp({
     clock,
   });
   const eventService = createEventService({ repo, clock });
+  const seatService = createSeatService({ repo, clock, waitlistOfferMs });
+  const waitlistService = createWaitlistService({ repo, seatService, clock, bookingHoldMs });
   const bookingService = createBookingService({
     repo,
     paymentGateway,
+    seatService,
     clock,
     bookingHoldMs,
   });
@@ -158,6 +165,7 @@ export function createApp({
   registerAuthRoutes(router, { authService, authGuardOptions });
   registerEventRoutes(router, { eventService, authGuardOptions });
   registerBookingRoutes(router, { bookingService, authGuardOptions });
+  registerWaitlistRoutes(router, { waitlistService, authGuardOptions });
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -223,5 +231,9 @@ export function createApp({
     }
   });
 
-  return { server, services: { authService, eventService, bookingService }, paymentGateway };
+  return {
+    server,
+    services: { authService, eventService, seatService, waitlistService, bookingService },
+    paymentGateway,
+  };
 }
