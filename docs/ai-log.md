@@ -49,3 +49,13 @@ Following the course capstone rules, this log records at least one entry for eve
 - **What we asked:** Build plain HTML/CSS/ES-module pages (`index.html`, `event.html`), safe `el()` DOM helper with `textContent` only (no `innerHTML`), `formatPrice(cents)` (`250000` -> `₦2,500`), quantity bounds, sold-out disabling, hold countdown, and declined card retry backed by `mockData.js`.
 - **What came back:** Clean responsive pages, `ui.js`, mock `api.js`, `mockData.js`, and `styles.css`.
 - **What was wrong and what we changed:** Confirmed zero `.innerHTML` usage and zero inline `<script>` blocks anywhere in `public/` so Build 9's strict CSP works without modification.
+
+---
+
+## Build 7 — Login, roles, and a connected app
+
+- **What we asked:** Add `scrypt` password hashing, HS256 bearer tokens (`alg` pinned), `authService.js`, `guards.js`, ownership checks, and connected `login.html`, `tickets.html`, and `organizer.html`.
+- **What came back:** Working auth, role guards, ownership checks, and connected pages.
+- **What was wrong and what we changed:**
+  1. `build-7.md` S13 required `FORBIDDEN` when attendee B accesses attendee A's booking; we enforced `FORBIDDEN` for cross-user access and `NOT_FOUND` for missing references.
+  2. Added `GET /api/events/:id/bookings` and organizer edit/bookings/staff panels on `organizer.html`, and restricted booking routes to `attendee` so staff accounts cannot perform non-check-in actions.

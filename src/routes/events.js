@@ -1,14 +1,6 @@
-import { DomainError } from '../domain/errors.js';
+import { getOptionalUser, requireRole, requireUser } from '../http/guards.js';
 
-function requireHeaderUserId(req) {
-  const userId = req.headers['x-user-id'];
-  if (typeof userId !== 'string' || userId.trim() === '') {
-    throw new DomainError('UNAUTHENTICATED', 'x-user-id header is required');
-  }
-  return userId.trim();
-}
-
-export function registerEventRoutes(router, { eventService }) {
+export function registerEventRoutes(router, { eventService, authGuardOptions }) {
   router.get('/api/events', async (ctx) => {
     const query = ctx.url.searchParams;
     const criteria = {
@@ -24,18 +16,35 @@ export function registerEventRoutes(router, { eventService }) {
     ctx.sendJson(200, { events });
   });
 
+  router.get('/api/events/mine', async (ctx) => {
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
+    const events = await eventService.listOrganizerEvents(user.id);
+    ctx.sendJson(200, { events });
+  });
+
+  router.get('/api/events/assigned', async (ctx) => {
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'staff');
+    const events = await eventService.listAssignedEventsForStaff(user.id);
+    ctx.sendJson(200, { events });
+  });
+
   router.get('/api/events/:id', async (ctx) => {
-    const userId = ctx.req.headers['x-user-id'];
-    const requester = userId ? { id: String(userId).trim() } : null;
-    const event = await eventService.getEvent({ eventId: ctx.params.id, requester });
+    const requester = getOptionalUser(ctx.req, authGuardOptions);
+    const event = await eventService.getEvent({
+      eventId: ctx.params.id,
+      requester,
+    });
     ctx.sendJson(200, { event });
   });
 
   router.post('/api/events', async (ctx) => {
-    const organizerId = requireHeaderUserId(ctx.req);
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
     const body = await ctx.readJson();
     const event = await eventService.createEvent({
-      organizerId,
+      organizerId: user.id,
       title: body.title,
       city: body.city,
       venue: body.venue,
@@ -44,12 +53,28 @@ export function registerEventRoutes(router, { eventService }) {
     ctx.sendJson(201, { event });
   });
 
+  router.patch('/api/events/:id', async (ctx) => {
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
+    const body = await ctx.readJson();
+    const event = await eventService.updateEvent({
+      eventId: ctx.params.id,
+      organizerId: user.id,
+      title: body.title,
+      city: body.city,
+      venue: body.venue,
+      startsAt: body.startsAt,
+    });
+    ctx.sendJson(200, { event });
+  });
+
   router.post('/api/events/:id/tiers', async (ctx) => {
-    const organizerId = requireHeaderUserId(ctx.req);
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
     const body = await ctx.readJson();
     const tier = await eventService.addTier({
       eventId: ctx.params.id,
-      organizerId,
+      organizerId: user.id,
       name: body.name,
       priceCents: body.priceCents,
       capacity: body.capacity,
@@ -58,20 +83,65 @@ export function registerEventRoutes(router, { eventService }) {
   });
 
   router.post('/api/events/:id/publish', async (ctx) => {
-    const organizerId = requireHeaderUserId(ctx.req);
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
     const event = await eventService.publishEvent({
       eventId: ctx.params.id,
-      organizerId,
+      organizerId: user.id,
     });
     ctx.sendJson(200, { event });
   });
 
   router.post('/api/events/:id/unpublish', async (ctx) => {
-    const organizerId = requireHeaderUserId(ctx.req);
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
     const event = await eventService.unpublishEvent({
       eventId: ctx.params.id,
-      organizerId,
+      organizerId: user.id,
     });
     ctx.sendJson(200, { event });
+  });
+
+  router.get('/api/events/:id/bookings', async (ctx) => {
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
+    const bookings = await eventService.listEventBookings({
+      eventId: ctx.params.id,
+      organizerId: user.id,
+    });
+    ctx.sendJson(200, { bookings });
+  });
+
+  router.get('/api/events/:id/staff', async (ctx) => {
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
+    const staff = await eventService.listEventStaff({
+      eventId: ctx.params.id,
+      organizerId: user.id,
+    });
+    ctx.sendJson(200, { staff });
+  });
+
+  router.post('/api/events/:id/staff', async (ctx) => {
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
+    const body = await ctx.readJson();
+    const staffMember = await eventService.assignStaff({
+      eventId: ctx.params.id,
+      organizerId: user.id,
+      staffEmail: body.email,
+    });
+    ctx.sendJson(201, { staff: staffMember });
+  });
+
+  router.delete('/api/events/:id/staff/:staffId', async (ctx) => {
+    const user = requireUser(ctx.req, authGuardOptions);
+    requireRole(user, 'organizer');
+    const result = await eventService.unassignStaff({
+      eventId: ctx.params.id,
+      organizerId: user.id,
+      staffUserId: ctx.params.staffId,
+    });
+    ctx.sendJson(200, result);
   });
 }

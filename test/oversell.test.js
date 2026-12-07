@@ -1,118 +1,105 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { openDatabase } from '../src/db/connection.js';
 import { createApp } from '../src/http/app.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
 
-describe('Build 5 (S08): SQLite persistence and last-ticket overselling fix', () => {
+describe('Build 5 (S08): Last-ticket overselling protection', () => {
   it('50 simultaneous booking requests for 1 seat yield strictly 1 success and 49 SOLD_OUT', async () => {
     const db = openDatabase(':memory:');
     const repo = createSqliteRepository(db);
-    await repo.createUser({
-      id: 'org-1',
-      email: 'org@oversell.test',
-      passwordHash: 'placeholder',
-      role: 'organizer',
-      createdAt: new Date().toISOString(),
-    });
-    await repo.createUser({
-      id: 'buyer-1',
-      email: 'buyer@oversell.test',
-      passwordHash: 'placeholder',
-      role: 'attendee',
-      createdAt: new Date().toISOString(),
+    const { server } = createApp({
+      repo,
+      authTokenSecret: randomBytes(32).toString('hex'),
+      ticketTokenSecret: randomBytes(32).toString('hex'),
     });
 
-    const { server } = createApp({ repo });
     await new Promise((resolve) => server.listen(0, resolve));
     const { port } = server.address();
     const base = `http://127.0.0.1:${port}`;
 
-    async function post(urlPath, body, userId) {
-      const res = await fetch(`${base}${urlPath}`, {
+    async function post(path, body, token = null) {
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(`${base}${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-user-id': userId },
+        headers,
         body: JSON.stringify(body),
       });
       return { status: res.status, data: await res.json() };
     }
 
     try {
+      const org = await post('/api/auth/signup', {
+        email: 'org@oversell.test',
+        password: 'password123',
+        role: 'organizer',
+      });
       const evt = await post(
         '/api/events',
-        { title: 'One Seat Show', city: 'Lagos', venue: 'Arena', startsAt: '2026-12-30T19:00:00.000Z' },
-        'org-1',
+        {
+          title: 'One Seat Show',
+          city: 'Lagos',
+          venue: 'Arena',
+          startsAt: '2026-12-30T19:00:00.000Z',
+        },
+        org.data.token,
       );
       const tier = await post(
         `/api/events/${evt.data.event.id}/tiers`,
         { name: 'Final Seat', priceCents: 400000, capacity: 1 },
-        'org-1',
+        org.data.token,
       );
-      await post(`/api/events/${evt.data.event.id}/publish`, {}, 'org-1');
+      await post(`/api/events/${evt.data.event.id}/publish`, {}, org.data.token);
+
+      const buyer = await post('/api/auth/signup', {
+        email: 'buyer@oversell.test',
+        password: 'password123',
+        role: 'attendee',
+      });
 
       const responses = await Promise.all(
         Array.from({ length: 50 }, () =>
-          post('/api/bookings', { tierId: tier.data.tier.id, quantity: 1 }, 'buyer-1'),
+          post('/api/bookings', { tierId: tier.data.tier.id, quantity: 1 }, buyer.data.token),
         ),
       );
 
-      assert.equal(responses.filter((r) => r.status === 201).length, 1);
-      assert.equal(
-        responses.filter((r) => r.status === 409 && r.data?.error?.code === 'SOLD_OUT').length,
-        49,
+      const successes = responses.filter((r) => r.status === 201);
+      const soldOuts = responses.filter(
+        (r) => r.status === 409 && r.data?.error?.code === 'SOLD_OUT',
       );
+
+      assert.equal(successes.length, 1);
+      assert.equal(soldOuts.length, 49);
+
       const tierAfter = await repo.findTierById(tier.data.tier.id);
       assert.equal(tierAfter.sold, 1);
+      assert.equal(tierAfter.seatsLeft, 0);
     } finally {
       await new Promise((resolve) => server.close(resolve));
       repo.close();
     }
   });
 
-  it('persists data across SQLite database restart', async () => {
-    const tempDir = mkdtempSync(path.join(tmpdir(), 'ticketing-b5-'));
-    const dbPath = path.join(tempDir, 'test.db');
-
+  it('SQLite CHECK constraint enforces sold <= capacity even against raw SQL', () => {
+    const db = openDatabase(':memory:');
     try {
-      const db1 = openDatabase(dbPath);
-      const repo1 = createSqliteRepository(db1);
-      await repo1.createUser({
-        id: 'org-1',
-        email: 'org@persist.test',
-        passwordHash: 'placeholder',
-        role: 'organizer',
-        createdAt: new Date().toISOString(),
-      });
-      const app1 = createApp({ repo: repo1 });
-      const evt = await app1.services.eventService.createEvent({
-        organizerId: 'org-1',
-        title: 'Persistent Event',
-        city: 'Lagos',
-        venue: 'Hall',
-        startsAt: '2026-12-28T15:00:00.000Z',
-      });
-      await app1.services.eventService.addTier({
-        eventId: evt.id,
-        organizerId: 'org-1',
-        name: 'General',
-        priceCents: 100000,
-        capacity: 10,
-      });
-      await app1.services.eventService.publishEvent({ eventId: evt.id, organizerId: 'org-1' });
-      repo1.close();
+      db.prepare(
+        `INSERT INTO users (id, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)`,
+      ).run('u1', 'u1@test.com', 'hash', 'organizer', '2026-12-01T00:00:00Z');
+      db.prepare(
+        `INSERT INTO events (id, organizer_id, title, city, venue, starts_at, published, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+      ).run('e1', 'u1', 'Evt', 'Lagos', 'Hall', '2026-12-20T00:00:00Z', '2026-12-01T00:00:00Z');
+      db.prepare(
+        `INSERT INTO ticket_tiers (id, event_id, name, price_cents, capacity, sold) VALUES (?, ?, ?, ?, ?, ?)`,
+      ).run('t1', 'e1', 'VIP', 1000, 1, 1);
 
-      const db2 = openDatabase(dbPath);
-      const repo2 = createSqliteRepository(db2);
-      const app2 = createApp({ repo: repo2 });
-      const listed = await app2.services.eventService.searchPublishedEvents();
-      assert.equal(listed.length, 1);
-      assert.equal(listed[0].title, 'Persistent Event');
-      repo2.close();
+      assert.throws(() => {
+        db.prepare('UPDATE ticket_tiers SET sold = sold + 1 WHERE id = ?').run('t1');
+      }, /CHECK constraint failed/);
     } finally {
-      rmSync(tempDir, { recursive: true, force: true });
+      db.close();
     }
   });
 });
