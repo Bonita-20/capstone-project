@@ -3,12 +3,57 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TixBox — Event Ticketing</title>
+    <title>Events — TixBox</title>
+    <link rel="stylesheet" href="/css/styles.css" />
   </head>
   <body>
-    <main>
-      <h1>TixBox Event Ticketing</h1>
-      <p>Server skeleton is running. Check <code>/health</code> for status.</p>
+    <header class="site-header" id="site-nav"></header>
+    <main class="container">
+      <h1>Discover Events</h1>
+      <p class="subtitle">Search, filter, and book tickets with instant QR delivery.</p>
+
+      <form id="filter-form" class="card filters-bar">
+        <div class="field">
+          <label for="filter-q">Search</label>
+          <input id="filter-q" name="q" type="text" placeholder="Title or venue..." />
+        </div>
+        <div class="field">
+          <label for="filter-city">City</label>
+          <input id="filter-city" name="city" type="text" placeholder="e.g. Lagos" />
+        </div>
+        <div class="field">
+          <label for="filter-from">From date</label>
+          <input id="filter-from" name="from" type="date" />
+        </div>
+        <div class="field">
+          <label for="filter-to">To date</label>
+          <input id="filter-to" name="to" type="date" />
+        </div>
+        <div class="field">
+          <label for="filter-max-price">Max price (₦)</label>
+          <input id="filter-max-price" name="maxPrice" type="number" min="0" step="1" placeholder="Any" />
+        </div>
+        <div class="field">
+          <label for="filter-sort">Sort by</label>
+          <select id="filter-sort" name="sortBy">
+            <option value="date">Date (earliest first)</option>
+            <option value="price">Price (cheapest first)</option>
+            <option value="availability">Availability (most seats)</option>
+          </select>
+        </div>
+        <div class="field field-inline">
+          <input id="filter-available" name="onlyAvailable" type="checkbox" />
+          <label for="filter-available">Available only</label>
+        </div>
+        <div class="row-gap">
+          <button type="submit">Apply</button>
+          <button type="button" id="reset-filters" class="btn-secondary">Reset</button>
+        </div>
+      </form>
+
+      <div id="status-area"></div>
+      <section id="events-list" class="grid grid-3" aria-live="polite"></section>
     </main>
+    <script type="module" src="/js/pages/home.js"></script>
   </body>
 </html>

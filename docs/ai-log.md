@@ -41,3 +41,11 @@ Following the course capstone rules, this log records at least one entry for eve
 - **What we asked:** Move persistence to `node:sqlite` with `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, and `CHECK (sold >= 0 AND sold <= capacity)` constraints, parameterized `?` queries, `scripts/seed.js`, `scripts/oversell-demo.js`, and an atomic database fix for 50 concurrent last-ticket bookings.
 - **What came back:** `schema.sql`, `connection.js`, `sqlite.js`, `seed.js`, `oversell-demo.js`, and `test/oversell.test.js`.
 - **What was wrong and what we changed:** Nothing failed in SQLite once wrapped in `BEGIN IMMEDIATE` with `UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity`. We also verified persistence across database restarts and documented why JavaScript lock variables and double-checks fail (single-process only and TOCTOU race windows).
+
+---
+
+## Build 6 — Frontend on mock data
+
+- **What we asked:** Build plain HTML/CSS/ES-module pages (`index.html`, `event.html`), safe `el()` DOM helper with `textContent` only (no `innerHTML`), `formatPrice(cents)` (`250000` -> `₦2,500`), quantity bounds, sold-out disabling, hold countdown, and declined card retry backed by `mockData.js`.
+- **What came back:** Clean responsive pages, `ui.js`, mock `api.js`, `mockData.js`, and `styles.css`.
+- **What was wrong and what we changed:** Confirmed zero `.innerHTML` usage and zero inline `<script>` blocks anywhere in `public/` so Build 9's strict CSP works without modification.
