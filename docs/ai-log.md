@@ -9,3 +9,11 @@ Following the course capstone rules, this log records at least one entry for eve
 - **What we asked:** Build the terminal domain core (`errors.js`, `ids.js`, O(1) linked-list `waitlistQueue.js`, `inventory.js`), `scripts/demo.js`, and `scripts/benchmark-lookup.js` in plain ES modules with zero external packages and whole-cent money.
 - **What came back:** All domain files and scripts worked, using `node:crypto` (`randomUUID`, `randomInt`), private linked-list pointers (`#head`, `#tail`, `#size`), and a `Map` for O(1) booking reference lookup.
 - **What was wrong and what we changed:** `scripts/benchmark-lookup.js` initially used `TOTAL_BOOKINGS = 50_000` and `1_000` lookups instead of `BOOKINGS = 100_000` and `500` lookups, and `scripts/demo.js` used slightly different names/order than the Ada/Bayo story. We updated both scripts to match the exact Build 1 instructions.
+
+---
+
+## Build 2 — Search, sorting, backlog, first tests
+
+- **What we asked:** Add hand-written stable `mergeSort` (without `Array.prototype.sort`), `publishEvent`/`unpublishEvent`, pure `eventSearch.js` (`filterEvents`, `sortEvents`, `searchEvents`), and `node:test` acceptance tests for S02–S06.
+- **What came back:** Stable merge sort, pure filter/sort helpers, and unit tests.
+- **What was wrong and what we changed:** JavaScript's built-in `new Date('2026-02-30')` silently rolls over to `2026-03-02` instead of failing validation, and a date-only `to` string (`2026-12-05`) defaults to midnight `00:00:00Z`, which would wrongly exclude an event at 5 PM that day. We added `src/domain/dates.js` (`parseStrictDateMs`) to reject rolled-over calendar dates with `VALIDATION` and expand date-only `to` values to `23:59:59.999Z`.
