@@ -33,3 +33,11 @@ Following the course capstone rules, this log records at least one entry for eve
 - **What we asked:** Add `repositories/memory.js`, `eventService.js`, `bookingService.js`, `mockPaymentGateway.js`, REST routes, `docs/api-examples.md`, and live HTTP API tests.
 - **What came back:** Layered REST API with injected repositories, mock payment declines leaving bookings pending, and API tests.
 - **What was wrong and what we changed:** Nothing broke in the core flow, but we double-checked payment ordering to ensure `assertTransition(booking.status, 'paid')` runs *before* `paymentGateway.charge()` so paying an already-paid booking is rejected without charging the mock card a second time.
+
+---
+
+## Build 5 — SQLite and the overselling fix
+
+- **What we asked:** Move persistence to `node:sqlite` with `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, and `CHECK (sold >= 0 AND sold <= capacity)` constraints, parameterized `?` queries, `scripts/seed.js`, `scripts/oversell-demo.js`, and an atomic database fix for 50 concurrent last-ticket bookings.
+- **What came back:** `schema.sql`, `connection.js`, `sqlite.js`, `seed.js`, `oversell-demo.js`, and `test/oversell.test.js`.
+- **What was wrong and what we changed:** Nothing failed in SQLite once wrapped in `BEGIN IMMEDIATE` with `UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity`. We also verified persistence across database restarts and documented why JavaScript lock variables and double-checks fail (single-process only and TOCTOU race windows).
